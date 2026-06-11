@@ -1,3 +1,4 @@
+
 import streamlit as st
 import os
 import re
@@ -9,7 +10,6 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_groq import ChatGroq
 
-# Read API key from Streamlit secrets
 os.environ["GROQ_API_KEY"] = st.secrets["GROQ_API_KEY"]
 
 st.set_page_config(
@@ -24,30 +24,41 @@ st.divider()
 
 @st.cache_resource
 def load_pipeline():
-    loader = PyPDFDirectoryLoader("./docs/")
+    # Try both possible PDF locations
+    if os.path.exists("./docs/"):
+        pdf_path = "./docs/"
+    else:
+        pdf_path = "./"
+    
+    loader = PyPDFDirectoryLoader(pdf_path)
     documents = loader.load()
+    
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=1000,
         chunk_overlap=200,
-        separators=["\n\n", "\n", ".", " "]
+        separators=["\\n\\n", "\\n", ".", " "]
     )
     chunks = splitter.split_documents(documents)
+    
     embeddings = HuggingFaceEmbeddings(
         model_name="all-MiniLM-L6-v2",
         model_kwargs={"device": "cpu"},
         encode_kwargs={"normalize_embeddings": True}
     )
+    
     vectorstore = FAISS.from_documents(chunks, embeddings)
     retriever = vectorstore.as_retriever(
         search_type="mmr",
         search_kwargs={"k": 6, "fetch_k": 30, "lambda_mult": 0.7}
     )
+    
     llm = ChatGroq(
         model="meta-llama/llama-4-scout-17b-16e-instruct",
         temperature=0.1,
         max_tokens=512
     )
-    prompt = ChatPromptTemplate.from_template("""
+    
+    prompt = ChatPromptTemplate.from_template(\"\"\"
 You are a helpful HR assistant for Zyro Dynamics Pvt. Ltd.
 Answer the employee's question using ONLY the context provided below.
 
@@ -62,15 +73,16 @@ Context:
 
 Question: {question}
 
-Answer:""")
+Answer:\"\"\")
+    
     return retriever, llm, prompt
 
 OUT_OF_SCOPE = [
-    r'\bstock\b', r'\bshare price\b', r'\binvestment\b',
-    r'\bcrypto\b', r'\bweather\b', r'\bsports?\b',
-    r'\bcricket\b', r'\bfootball\b', r'\brecipe\b',
-    r'\bnews\b', r'\bpolitics?\b', r'\bmovie\b',
-    r'\bgame\b', r'\blottery\b'
+    r'\\bstock\\b', r'\\bshare price\\b', r'\\binvestment\\b',
+    r'\\bcrypto\\b', r'\\bweather\\b', r'\\bsports?\\b',
+    r'\\bcricket\\b', r'\\bfootball\\b', r'\\brecipe\\b',
+    r'\\bnews\\b', r'\\bpolitics?\\b', r'\\bmovie\\b',
+    r'\\bgame\\b', r'\\blottery\\b'
 ]
 
 HR_KEYWORDS = [
@@ -104,7 +116,7 @@ def ask(question, retriever, llm, prompt):
     if is_out_of_scope(question):
         return REFUSAL, []
     docs = retriever.invoke(question)
-    context = "\n\n".join(d.page_content for d in docs)
+    context = "\\n\\n".join(d.page_content for d in docs)
     p = prompt.invoke({"context": context, "question": question})
     answer = StrOutputParser().invoke(llm.invoke(p))
     return answer, docs
